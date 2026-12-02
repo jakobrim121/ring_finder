@@ -9,7 +9,7 @@ assigned to each ring and to background.
 Use Python 3.11 or 3.12 on Linux or macOS.
 
 ```sh
-git clone --branch analytic-fitter https://github.com/jakobrim121/ring_finder.git
+git clone https://github.com/jakobrim121/ring_finder.git
 cd ring_finder
 python3.12 -m venv .venv
 source .venv/bin/activate
@@ -40,9 +40,6 @@ from wcte.api import fit_hits
 prediction, hypotheses, diagnostics = fit_hits(
     pmt_ids, charges_pe, times_ns,
     incoming_particle="pion",
-    count_method="analytic_track_evidence",
-    min_track_pmts=15,
-    track_merge_angle_deg=7,
 )
 ring_count = prediction["fractions"].shape[1] - 1
 ```
@@ -67,10 +64,10 @@ ring_count = prediction["fractions"].shape[1] - 1
   later column is a fitted ring. Rows correspond to retained pulses, and
   `input_indices` maps them back to the original inputs.
 
-The tutorial and commands here select the analytic fitter explicitly.
-Calls that omit `count_method` continue to use the released trained fitter.
-The analytic track-evidence method uses the analytic charge partition and
-requires no trained count or partition model.
+The default method, `analytic_track_evidence`, uses the analytic charge
+partition. To reproduce the legacy trained fitter, pass
+`count_method="trained"` in Python or `--count-method trained` on the command
+line. That method defaults to a 30-PMT support threshold and a 15° merge angle.
 
 For surveyed data, set `WCTE_SURVEY` before the first in-process fit. A
 survey NPZ contains `pmt_ids`, `positions_mm`, `inward_normals`,
@@ -85,8 +82,7 @@ simulation example from the repository root.
 
 ```sh
 python -m wcte --input examples/data/wcsim_pion_300mev_event0.npz \
-  --incoming-particle pion --count-method analytic_track_evidence \
-  --min-track-pmts 15 --track-merge-angle-deg 7 --output fit-output
+  --incoming-particle pion --output fit-output
 ```
 
 The input NPZ has `raw_pmt_ids`, `charges` and `times`. The CLI defaults

@@ -11,12 +11,29 @@ import numpy as np
 
 from wcte import engine
 from wcte.api import fit_hits
+from wcte.counting import TrackCounting, resolve_track_counting
 
 
 class AnalyticReconstructionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         engine.initialize()
+
+    def test_default_api_selects_tested_analytic_settings(self):
+        _, _, comparison = fit_hits([], [], [], incoming_particle="pion")
+        self.assertEqual(comparison["count_method"], "analytic_track_evidence")
+        self.assertEqual(comparison["partition_method"], "analytic")
+        self.assertEqual(comparison["track_counting"], {
+            "min_track_pmts": 15.0,
+            "track_merge_angle_deg": 7.0,
+        })
+
+    def test_omitted_thresholds_follow_the_selected_method(self):
+        self.assertEqual(resolve_track_counting("analytic_track_evidence", track_merge_angle_deg=9),
+                         TrackCounting(15, 9))
+        self.assertEqual(resolve_track_counting("trained"), TrackCounting(30, 15))
+        self.assertEqual(resolve_track_counting("trained", min_track_pmts=24),
+                         TrackCounting(24, 15))
 
     def test_electron_turns_cannot_borrow_a_companion_tracks_charge(self):
         from observable_electron_turns import partition

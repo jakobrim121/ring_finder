@@ -43,7 +43,20 @@ class TrackCounting:
 
 
 DEFAULT_TRACK_COUNTING = TrackCounting()
+ANALYTIC_COUNT_METHOD = "analytic_track_evidence"
+ANALYTIC_TRACK_COUNTING = TrackCounting(min_track_pmts=15.0, track_merge_angle_deg=7.0)
 track_counting = ContextVar("track_counting", default=DEFAULT_TRACK_COUNTING)
+
+
+def resolve_track_counting(count_method, min_track_pmts=None, track_merge_angle_deg=None):
+    """Use the selected method's settings for thresholds the caller omits."""
+    defaults = (ANALYTIC_TRACK_COUNTING if count_method == ANALYTIC_COUNT_METHOD
+                else DEFAULT_TRACK_COUNTING)
+    return TrackCounting(
+        min_track_pmts=defaults.min_track_pmts if min_track_pmts is None else min_track_pmts,
+        track_merge_angle_deg=(defaults.track_merge_angle_deg if track_merge_angle_deg is None
+                               else track_merge_angle_deg),
+    )
 
 
 @contextmanager

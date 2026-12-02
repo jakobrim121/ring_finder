@@ -2,14 +2,16 @@
 
 from contextlib import nullcontext
 
-from .counting import DEFAULT_TRACK_COUNTING, TrackCounting, use_track_counting
+from .counting import (
+    ANALYTIC_COUNT_METHOD, DEFAULT_TRACK_COUNTING, resolve_track_counting, use_track_counting,
+)
 from .engine import initialize
 from .pipeline import reconstruct
 
 
 PARTICLES = ("pion", "proton", "muon")
 COUNT_METHODS = (
-    "analytic_track_evidence", "analytic_forward", "trained", "analytic_seed",
+    ANALYTIC_COUNT_METHOD, "analytic_forward", "trained", "analytic_seed",
     "analytic_proposal", "physical_reviews", "analytic_reviews", "analytic_connected",
     "certified", "certified_single", "analytic",
 )
@@ -17,7 +19,7 @@ PARTITION_METHODS = ("trained", "analytic")
 PMT_ID_SPACES = ("wcte", "wcsim")
 
 ANALYTIC_PARTITION_DEFAULTS = (
-    "analytic_track_evidence", "analytic_forward", "analytic", "analytic_connected",
+    ANALYTIC_COUNT_METHOD, "analytic_forward", "analytic", "analytic_connected",
     "analytic_reviews", "physical_reviews", "certified", "certified_single",
 )
 
@@ -29,7 +31,7 @@ def resolve_partition_method(count_method, partition_method):
         return "analytic" if count_method in ANALYTIC_PARTITION_DEFAULTS else "trained"
     if partition_method not in PARTITION_METHODS:
         raise ValueError(f"Unknown partition method {partition_method!r}")
-    if count_method == "analytic_track_evidence" and partition_method != "analytic":
+    if count_method == ANALYTIC_COUNT_METHOD and partition_method != "analytic":
         raise ValueError("analytic_track_evidence requires the analytic partition")
     return partition_method
 
@@ -37,9 +39,8 @@ def resolve_partition_method(count_method, partition_method):
 def fit_hits(
     pmt_ids, charges_pe, times_ns, *, incoming_particle, event_id=0,
     pmt_id_space="wcte", prompt_window_ns=None, clock_decimals=None,
-    count_method="trained", partition_method=None,
-    min_track_pmts=DEFAULT_TRACK_COUNTING.min_track_pmts,
-    track_merge_angle_deg=DEFAULT_TRACK_COUNTING.track_merge_angle_deg,
+    count_method=ANALYTIC_COUNT_METHOD, partition_method=None,
+    min_track_pmts=None, track_merge_angle_deg=None,
 ):
     """Return the prediction, optical hypotheses, and review diagnostics.
 
@@ -54,16 +55,17 @@ def fit_hits(
     ring along a fitted trajectory. Nearby optical cones use the same cut.
     Likelihood comparisons still decide whether an eligible ring is supported.
 
-    Use count_method="analytic_track_evidence" for the analytic ring finder.
-    It fits count and charge sharing together and requires the analytic partition.
-    The default count_method="trained" selects the released fitter.
+    The default analytic_track_evidence method uses a 15-PMT support threshold,
+    a 7-degree merge angle and the analytic partition. Select
+    count_method="trained" for the legacy fitter and its 30-PMT and 15-degree
+    defaults.
     """
     if incoming_particle not in PARTICLES:
         raise ValueError(f"Unsupported incoming particle {incoming_particle!r}")
     if pmt_id_space not in PMT_ID_SPACES:
         raise ValueError(f"Unsupported PMT ID space {pmt_id_space!r}")
     partition_method = resolve_partition_method(count_method, partition_method)
-    counting = TrackCounting(min_track_pmts, track_merge_angle_deg)
+    counting = resolve_track_counting(count_method, min_track_pmts, track_merge_angle_deg)
     initialize()
     import numpy as np
 

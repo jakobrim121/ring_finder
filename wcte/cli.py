@@ -12,7 +12,7 @@ from .api import (
     COUNT_METHODS, PARTITION_METHODS, PARTICLES, PMT_ID_SPACES, fit_hits,
     resolve_partition_method,
 )
-from .counting import DEFAULT_TRACK_COUNTING, TrackCounting
+from .counting import ANALYTIC_COUNT_METHOD, resolve_track_counting
 
 
 def write_json(path, value):
@@ -104,21 +104,21 @@ def main(argv=None):
     parser.add_argument("--event-id", type=int, default=0)
     parser.add_argument("--incoming-particle", choices=PARTICLES)
     parser.add_argument("--pmt-id-space", choices=PMT_ID_SPACES, default="wcsim")
-    parser.add_argument("--count-method", choices=COUNT_METHODS, default="trained",
-                        help="Select analytic_track_evidence for the analytic fitter. The default is trained.")
+    parser.add_argument("--count-method", choices=COUNT_METHODS, default=ANALYTIC_COUNT_METHOD,
+                        help="Ring count method (default %(default)s)")
     parser.add_argument("--partition-method", choices=PARTITION_METHODS)
     parser.add_argument("--survey", type=Path, help="Run-specific active PMTs and detector positions")
     parser.add_argument("--prompt-window-ns", type=float, nargs=2, metavar=("LOW", "HIGH"))
     parser.add_argument("--clock-decimals", type=int, help="Round median-relative times after prompt selection")
-    parser.add_argument("--min-track-pmts", type=float, default=DEFAULT_TRACK_COUNTING.min_track_pmts,
-                        help="Minimum effective PMT support for a counted ring (default %(default)g)")
-    parser.add_argument("--track-merge-angle-deg", type=float, default=DEFAULT_TRACK_COUNTING.track_merge_angle_deg,
-                        help="Largest resolved turn counted as one ring (default %(default)g degrees)")
+    parser.add_argument("--min-track-pmts", type=float,
+                        help="Minimum effective PMT support (15 for the default fitter, 30 for other methods)")
+    parser.add_argument("--track-merge-angle-deg", type=float,
+                        help="Largest turn counted as one ring in degrees (7 for the default fitter, 15 for other methods)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args(argv)
     try:
-        TrackCounting(args.min_track_pmts, args.track_merge_angle_deg)
+        resolve_track_counting(args.count_method, args.min_track_pmts, args.track_merge_angle_deg)
         args.partition_method = resolve_partition_method(args.count_method, args.partition_method)
     except ValueError as error:
         parser.error(str(error))

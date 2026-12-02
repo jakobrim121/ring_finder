@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wcte-ring-finder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cherenkov ring reconstruction from WCTE PMT charge and timing"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
