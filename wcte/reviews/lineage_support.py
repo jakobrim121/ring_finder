@@ -47,6 +47,8 @@ def compare(competition, model, state):
     result = dict(merged, label=label, count=len(retained))
     result["neighborhoods"] = [merged["neighborhoods"][i] for i in retained]
     result["lineage_sections"] = [groups[i] for i in retained]
+    if "_template" in merged:
+        result["_kept"] = tuple(merged["_template"].core_groups[i] for i in retained)
     result["individual_prompt_support"] = support
     result["fractions"] = {}
     for name, share in merged["fractions"].items():

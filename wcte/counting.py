@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from math import ceil, cos, isfinite, radians
 
 
+
+class SingleTrackNotVerified(Exception):
+    """The measured event did not qualify for the analytic single-track route."""
+
+
 @dataclass(frozen=True)
 class TrackCounting:
     min_track_pmts: float = 30.0

@@ -183,17 +183,18 @@ class Competition:
         self.receiver_weights = receiver_weights
         self.module_charge = module_charge
 
-    def finite_primary(self, particle):
+    def finite_primary(self, particle, *, delta_scale=None):
         """Reuse an identical finite beam fit across comparisons of one event."""
         from coupled_model import Model
         from value_seed_beam_candidate import fit
 
         background = self.model.bg
         if self.primary_models is None:
-            return fit(self.event, background, particle, budget=56)
-        key = id(self.event), particle, Model.delta_scale, background.tobytes()
+            return fit(self.event, background, particle, budget=56, delta_scale=delta_scale)
+        scale = Model.delta_scale if delta_scale is None else delta_scale
+        key = id(self.event), particle, scale, background.tobytes()
         if key not in self.primary_models:
-            self.primary_models[key] = fit(self.event, background, particle, budget=56)
+            self.primary_models[key] = fit(self.event, background, particle, budget=56, delta_scale=scale)
         return self.primary_models[key]
 
     def fit(
@@ -205,6 +206,7 @@ class Competition:
         physical_coverage=False,
         visibility_probability=False,
         score_only=False,
+        initial_clocks=None,
     ):
         from charge_starts import weighted_quantile
         from module_supported_ring import lower_bound
@@ -249,38 +251,72 @@ class Competition:
         weights = v[1:, None] * shapes[1:, ix] * self.q
         center = np.asarray(template.center)
         time_weight = np.bincount(g, weights=weights.sum(1))
-        clocks = []
-        for group in range(len(time_weight)):
-            part = g == group
-            weights_at_group = weights[part].ravel()
-            observed = (selection.time - center[ix][:, part].T).ravel()
-            clocks.append(
-                weighted_quantile(observed, weights_at_group, [0.5])[0]
-                if weights_at_group.sum() > 0.0
-                else -5.0
-            )
+        if initial_clocks is not None:
+            clocks = np.asarray(initial_clocks, dtype=float)
+            if clocks.shape != time_weight.shape or not np.isfinite(clocks).all():
+                raise ValueError("Supply one finite initial clock per time group")
+        else:
+            clocks = []
+            for group in range(len(time_weight)):
+                part = g == group
+                weights_at_group = weights[part].ravel()
+                observed = (selection.time - center[ix][:, part].T).ravel()
+                clocks.append(
+                    weighted_quantile(observed, weights_at_group, [0.5])[0]
+                    if weights_at_group.sum() > 0.0
+                    else -5.0
+                )
         amplitudes_bounds = [(1e-8, 1e6 / model.total)] * len(amplitude)
         for j, upper in template.limits.items():
             lo, hi = (0.0, upper) if np.isscalar(upper) else upper
-            amplitudes_bounds[j] = (max(1e-8, lo / model.total), hi / model.total)
+            hi = hi / model.total
+            amplitudes_bounds[j] = (min(hi, max(1e-8, lo / model.total)), hi)
             amplitude[j] = np.clip(amplitude[j], *amplitudes_bounds[j])
         shapes = shapes.T * (relative_amp * model.total)
         initial = np.r_[amplitude, clocks]
         bounds = amplitudes_bounds + [(t - 4.0, t + 4.0) for t in clocks]
 
+        prompt_only = getattr(self,"fast_prompt",False)
+        latest = None
         def objective(x):
+            nonlocal latest
             rates = shapes * x[:n_amp][amplitude_groups]
             times = center + x[n_amp:][g]
             scores, amp_slope, clock_slope = selection.score(rates, times)
+            if prompt_only:
+                latest = x.copy(), scores
             if receiver_weights is not None:
                 scores = receiver_weights * scores
                 amp_slope = receiver_weights[:, None] * amp_slope
                 clock_slope = receiver_weights[:, None] * clock_slope
+            if prompt_only:
+                weight = self.time_weight
+                if weight < 1.0:
+                    charge, negative = charge_score(rates.sum(1), ix)
+                    objective_value = weight * scores.sum() + (1.0-weight) * charge
+                    amp_slope = weight * amp_slope - (1.0-weight) * negative[:,None]
+                    clock_slope = weight * clock_slope
+                else:
+                    objective_value = scores.sum()
+            else:
+                objective_value = None
             grad = np.r_[
                 np.bincount(amplitude_groups, weights=(shapes * amp_slope).sum(0)),
                 np.bincount(g, weights=clock_slope.sum(0)),
             ]
-            return -scores.sum() / model.total, -grad / model.total
+            return -(scores.sum() if objective_value is None else objective_value) / model.total, -grad / model.total
+
+        if prompt_only and receiver_weights is None and not self.after_first_jitter:
+            from profiled_pulse import measurement, profiled
+            sample = measurement(selection)
+            shapes_fit = np.ascontiguousarray(shapes)
+            centers_fit = np.ascontiguousarray(center)
+            def objective(x):
+                nonlocal latest
+                value, derivative, joint = profiled(x, shapes_fit, centers_fit, amplitude_groups, g,
+                                                     n_amp, *sample, self.time_weight)
+                latest = x.copy(), joint
+                return -value/model.total, -derivative/model.total
 
         seed_evaluation = objective(initial)
         start = seed_evaluation[0]
@@ -316,6 +352,10 @@ class Competition:
                 charge=float(charge_score(rates.sum(1), ix)[0]),
                 ring_amplitudes=rates.sum(0),
             )
+        if prompt_only:
+            from prompt_result import result
+            cached = latest[1] if latest is not None and np.array_equal(x,latest[0]) else None
+            return result(self,template,amplitude_groups,rates,centers,x[n_amp:],opt.nfev,cached,physical_coverage)
         hit_rates, hit_times = rates[ix], centers[ix]
         charge = hit_rates / np.maximum(hit_rates.sum(1), 1e-300)[:, None]
         in_gate, gate_presence, joint = None, None, None
@@ -415,6 +455,10 @@ class Competition:
             if receiver_weights is not None:
                 charge_per_pmt *= receiver_weights
             scores["charge_by_module"] = np.bincount(self.modules, weights=charge_per_pmt)
+        if getattr(self, "retain_transport", False):
+            from dataclasses import replace
+            scores["_rates"] = rates
+            scores["_template"] = replace(template, intensity_groups=amplitude_groups)
         if physical_coverage:
             last = in_gate if gate_presence is not None else timed
             scores["modeled_charge_share"] = 1.0 - last[:, 0]

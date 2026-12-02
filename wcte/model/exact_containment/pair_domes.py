@@ -18,14 +18,14 @@ from models import Envelope, electron_constraints
 def arc_with_domes(x):
     water, jac = prism(x)
     dome, dome_jac = certificate(x)
-    return np.r_[water, dome], np.vstack([jac, dome_jac])
+    return np.concatenate((water, dome)), np.concatenate((jac, dome_jac))
 
 
 class CompleteEnvelope(Envelope):
     def primary_constraints(self, x, particle):
         value, jac = primary(x, particle)
         dome, dome_jac = certificate(x)
-        return np.r_[value, dome], np.vstack([jac, dome_jac])
+        return np.concatenate((value, dome)), np.concatenate((jac, dome_jac))
 
     def mapped_paths(self, z):
         return self.path_maps(z)

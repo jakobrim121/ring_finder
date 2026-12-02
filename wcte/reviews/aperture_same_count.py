@@ -18,7 +18,8 @@ def eligibility(prediction, original, particle):
         probability = probabilities.get("3", probabilities.get(3, 0.0))
     else:
         probability = probabilities[3] if len(probabilities) > 3 else 0.0
-    if probability < 0.66:
+    available = original.get("eligible_counts")
+    if not (available and available[3]) and probability < 0.66:
         return None
     ids, charge = prediction["pmt_ids"], prediction["charges"]
     old = prediction["fractions"][:, 1:]

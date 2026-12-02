@@ -2,6 +2,27 @@
 
 import numpy as np
 from scipy.optimize import minimize, OptimizeResult
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import copy
+
+
+coarse_search = ContextVar("coarse_search", default=None)
+
+
+@contextmanager
+def adaptive_quadrature():
+    import source
+    from charge_derivatives import integrate, kernel
+    previous = source.integrate
+    if kernel() is not None:
+        source.integrate = integrate
+    token = coarse_search.set({})
+    try:
+        yield
+    finally:
+        coarse_search.reset(token)
+        source.integrate = previous
 
 
 class Chart:
@@ -95,6 +116,39 @@ def fit(
     chart=None,
     check_initial=False,
 ):
+    """Search at low order, then check likelihood transfer at the requested precision."""
+    options = dict(full_likelihood=full_likelihood, chart=chart, check_initial=check_initial)
+    cache=coarse_search.get()
+    if cache is None or model.order <= 4:
+        return optimize(model,start,iterations,maximum_evaluations,**options)
+    from receiver_quadrature import prepare
+    subset=prepare(model,start,cache)
+    if subset is not None:
+        base=model(start,True)['objective']
+        result,candidate=optimize(subset,start,iterations,maximum_evaluations,**options)
+        predicted=subset(candidate,True)['objective']
+        actual=model(candidate,True)['objective']
+        if np.isfinite(actual) and actual <= base and abs(actual-predicted)*model.total <= 2.:
+            return result,candidate
+        begin=candidate if np.isfinite(actual) and actual<=base else start
+        if chart is not None:
+            # The supplied chart defines additional physical constraints and
+            # retains its own starting coordinates.
+            return optimize(model,start,iterations,maximum_evaluations,**options)
+        return optimize(model,begin,min(iterations,15),min(maximum_evaluations or 24,24),**options)
+    proposal = copy(model)
+    proposal.order = 4
+    proposal.primary_cache = None
+    proposal.last = None
+    result, candidate = optimize(proposal,start,iterations,maximum_evaluations,**options)
+    low = proposal(candidate,True)["ll"]
+    high = model(candidate,True)["ll"]
+    if np.isfinite(high) and abs(high-low) <= .05:
+        return result,candidate
+    return optimize(model,candidate,iterations,maximum_evaluations,**options)
+
+
+def optimize(model,start,iterations,maximum_evaluations,*,full_likelihood,chart,check_initial):
     """Scale a reduced chart by the expected PE information at its start."""
     if chart is None:
         chart = Chart(model, start)

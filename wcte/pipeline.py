@@ -5,6 +5,7 @@ from functools import partial
 from time import process_time
 
 from . import engine
+from .counting import SingleTrackNotVerified
 
 
 CANDIDATE_ERRORS = (ArithmeticError, KeyError, ValueError)
@@ -64,11 +65,56 @@ class EventReview:
 
 def reconstruct(raw, event_id, particle):
     """Fit one digit event and return its prediction and diagnostics."""
+    method = raw.get("count_method")
+    if method == "analytic_track_evidence":
+        from .fast_track_search import reconstruct_tracks
+
+        return reconstruct_tracks(raw, event_id, particle)
+    if method == "analytic_forward":
+        from .forward_search import reconstruct_forward
+
+        return reconstruct_forward(raw, event_id, particle, reconstruct)
+    if method in ("certified", "certified_single"):
+        singles_only = method == "certified_single"
+        try:
+            candidate = reconstruct(dict(raw, count_method="analytic", check_single=singles_only), event_id, particle)
+            reason = verified_track(*candidate)
+            if singles_only and reason == "resolved_charged_tracks":
+                reason = None
+        except SingleTrackNotVerified:
+            candidate, reason = None, None
+        result = candidate if reason else reconstruct(dict(raw, count_method="trained"), event_id, particle)
+        result[2]["count_route"] = dict(method="analytic" if reason else "trained", reason=reason)
+        return result
     if particle == "muon":
         return _fit_muon(raw, event_id)
     if particle not in ("pion", "proton"):
         raise ValueError(f"Unsupported incoming particle {particle!r}")
     return _fit_beam(raw, event_id, particle, use_water_chord=True)
+
+
+
+def verified_track(prediction, detail, reviews):
+    """Accept an independently qualified finite track, complete chord or supported null."""
+    import numpy as np
+    from wcte.counting import track_counting
+
+    count = prediction["fractions"].shape[1] - 1
+    if count == 0 and len(np.unique(prediction["pmt_ids"])) < track_counting.get().min_track_pmts:
+        return "insufficient_distinct_pmts"
+    selected = detail.get("selected") or {}
+    if count == 1 and selected.get("family") == "coherent_track":
+        return "throughgoing_chord"
+    counter = detail.get("seed_counter") or {}
+    weights = counter.get("class_scores", ())
+    if count != counter.get("selected_class") or count >= len(weights) or weights[count] < .99:
+        return None
+    if count == 1 and reviews.get("fast_primary", {}).get("applied"):
+        return "finite_incoming_track"
+    if (count >= 2 and selected.get("count") == count and len(selected.get("particles", ())) >= count
+            and selected.get("supported") and selected.get("quadrature_ll_error", 1.) < .01):
+        return "resolved_charged_tracks"
+    return None
 
 
 def _fit_beam(raw, event_id, particle, *, use_water_chord):
@@ -97,16 +143,24 @@ def _fit_beam(raw, event_id, particle, *, use_water_chord):
     _review_early_history(event)
     _recover_primary(event, use_water_chord)
     before_count_review = event.prediction
-    _review_multiplicity(event, before_count_review)
+    method = raw.get("count_method", "trained")
+    analytic = method in ("analytic", "analytic_connected", "analytic_reviews", "physical_reviews", "conditioned")
+    _review_multiplicity(event, before_count_review, analytic=analytic, compare_physical=method not in ("physical_reviews", "conditioned"))
     _review_residuals(event)
-    from charge_adjustment import review as adjust_charge
+    if raw.get("partition_method", "trained") == "trained":
+        from charge_adjustment import review as adjust_charge
 
-    event.attempt("charge_adjustment", adjust_charge, prepared, event.prediction, particle)
+        event.attempt("charge_adjustment", adjust_charge, prepared, event.prediction, particle)
+    else:
+        from photon_partition import review as allocate_photons
+
+        event.attempt("photon_partition", allocate_photons, event.prediction)
     if use_water_chord and detail.get("chord"):
         _reconsider_water_chord(event, raw, event_id)
     if use_water_chord and not event.applied("beam_chord_reconsideration"):
         _review_coherence(event)
-    _protect_calibrated_third(event, before_count_review)
+    if not analytic:
+        _protect_calibrated_third(event, before_count_review)
     return event.result()
 
 
@@ -153,7 +207,7 @@ def _recover_primary(event, use_water_chord):
             event.track_review("beam_reallocation", reallocate, chord_retry=not use_water_chord)
 
 
-def _review_multiplicity(event, before):
+def _review_multiplicity(event, before, *, analytic=False, compare_physical=True):
     """Check rival counts and protect the fitted light of a third ring."""
     if not event.applied(*PRIMARY_REVIEWS):
         from aperture_multiplicity_review import review
@@ -162,7 +216,11 @@ def _review_multiplicity(event, before):
             "aperture_multiplicity",
             review,
         )
-    if not event.applied(*PRIMARY_REVIEWS, "aperture_multiplicity"):
+    if analytic and compare_physical and not event.applied(*PRIMARY_REVIEWS, "aperture_multiplicity"):
+        from physical_count_review import review
+
+        event.track_review("count_review", review)
+    if not analytic and not event.applied(*PRIMARY_REVIEWS, "aperture_multiplicity"):
         from calibrated_count_review import review
 
         aperture = event.diagnostics.get("aperture_multiplicity", {})

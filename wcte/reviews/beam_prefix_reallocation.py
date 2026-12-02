@@ -34,16 +34,17 @@ def review(captured, prediction, original, particle, *, chord_retry=False):
         and len(species) >= 2
         and species[0] != particle
     )
+    available = original.get("eligible_counts") or ()
     optical_one = (
-        particle == "pion" and selected.get("family") == "released" and sum(probabilities[2:]) >= 0.10
+        particle == "pion" and selected.get("family") == "released" and (any(available[2:]) or sum(probabilities[2:]) >= 0.10)
     )
     if (
         count == 1
         and not (optical_one or wrong_incident)
         or count == 2
-        and probabilities[3] < 0.30
+        and not (available and available[3]) and probabilities[3] < 0.30
         or count == 3
-        and probabilities[3] < 0.90
+        and not (available and available[3]) and probabilities[3] < 0.90
     ):
         return prediction, report
     ids, charges = prediction["pmt_ids"], prediction["charges"]

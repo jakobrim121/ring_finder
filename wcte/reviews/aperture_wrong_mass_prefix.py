@@ -8,6 +8,8 @@ from finite_chains import factory, refine
 
 
 def nominated(original, hits):
+    if original.get("eligible_counts"):
+        return hits >= 400 and any(original["eligible_counts"][2:])
     probabilities = original.get("initial_counter_scores")
     if isinstance(probabilities, dict):
         probabilities = [probabilities.get(str(i), probabilities.get(i, 0.0)) for i in range(4)]

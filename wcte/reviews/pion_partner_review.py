@@ -24,6 +24,8 @@ def eligible(prediction, original, particle):
     family = (original.get("selected") or {}).get("particles") or []
     if not family or family[0] == "pion":
         return False
+    if original.get("eligible_counts"):
+        return any(original["eligible_counts"][2:]) and bool(physical_candidates(original))
     prior = original.get("initial_counter_scores") or ()
     if isinstance(prior, dict):
         p0 = prior.get("0", prior.get(0, 0.0))

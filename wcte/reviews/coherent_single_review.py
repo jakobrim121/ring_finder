@@ -11,7 +11,7 @@ from wcte.counting import track_counting
 def eligible(prediction, original, particle):
     if particle not in ("pion", "proton") or prediction["fractions"].shape[1] != 3:
         return False
-    return probability_of_one(original) >= 0.65
+    return bool(original.get("eligible_counts") and original["eligible_counts"][1]) or probability_of_one(original) >= 0.65
 
 
 def probability_of_one(original):
@@ -42,7 +42,7 @@ def linked_eligible(prediction, original, particle):
     return (
         particle in ("pion", "proton")
         and prediction["fractions"].shape[1] == 3
-        and probability_of_one(original) >= 0.10
+        and (bool(original.get("eligible_counts") and original["eligible_counts"][1]) or probability_of_one(original) >= 0.10)
         and selected.get("family") != "beam_window_turn"
         and bool(linked_records(original, particle))
     )

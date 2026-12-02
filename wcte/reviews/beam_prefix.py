@@ -3,7 +3,7 @@
 import numpy as np
 
 
-def fit_prefix(event, particle, initial_means):
+def fit_prefix(event, particle, initial_means, *, start=None):
     """Fit a finite prefix with the incumbent present as a profiled light field."""
     import coupled_model
     from balanced_search import feasible
@@ -29,16 +29,20 @@ def fit_prefix(event, particle, initial_means):
             return super().dimension - 1
 
     coarse = Incoming(4)
-    pool = []
-    for _, point in seeds(coarse):
-        point[-1] = np.clip(np.log(initial_means.sum()), *coarse.bounds[-1])
-        chart = TerminatedPrimaryChart(coarse, point)
-        for fraction in (0.04, 0.10, 0.25, 0.50, 1.0):
-            trial = chart.initial.copy()
-            trial[-1] = fraction
-            full = chart.full(trial)[0]
-            pool.append((seed_log_likelihood(coarse, full), full))
-    x = max(pool, key=lambda row: row[0])[1]
+    if start is None:
+        pool = []
+        for _, point in seeds(coarse):
+            point[-1] = np.clip(np.log(initial_means.sum()), *coarse.bounds[-1])
+            chart = TerminatedPrimaryChart(coarse, point)
+            for fraction in (0.04, 0.10, 0.25, 0.50, 1.0):
+                trial = chart.initial.copy()
+                trial[-1] = fraction
+                full = chart.full(trial)[0]
+                pool.append((seed_log_likelihood(coarse, full), full))
+        x = max(pool, key=lambda row: row[0])[1]
+    else:
+        amplitude = np.clip(np.log(initial_means.sum()), *coarse.bounds[-1])
+        x = np.r_[start, np.log(coarse.response), amplitude]
     history = []
     for order in (8, 16, 32):
         model = Incoming(order)

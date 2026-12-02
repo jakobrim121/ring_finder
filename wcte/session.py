@@ -14,23 +14,23 @@ from .counting import DEFAULT_TRACK_COUNTING
 def fit_event(
     pmt_ids, charges_pe, times_ns, *, incoming_particle, event_id=0,
     pmt_id_space="wcte", survey=None, prompt_window_ns=None, clock_decimals=None,
+    count_method="trained", partition_method=None,
     min_track_pmts=DEFAULT_TRACK_COUNTING.min_track_pmts,
     track_merge_angle_deg=DEFAULT_TRACK_COUNTING.track_merge_angle_deg,
 ):
     """Return fit arrays and ring count using the counting options from fit_hits."""
     with TemporaryDirectory(prefix="wcte-event-") as directory:
         source, output = Path(directory) / "digits.npz", Path(directory) / "fit"
-        ids = np.asarray(pmt_ids)
-        if ids.shape == (0,):
-            ids = ids.astype(np.int64)
-        np.savez(source, raw_pmt_ids=ids, charges=charges_pe, times=times_ns)
+        np.savez(source, raw_pmt_ids=pmt_ids, charges=charges_pe, times=times_ns)
         command = [
             sys.executable, "-m", "wcte", "--input", str(source), "--output", str(output),
             "--incoming-particle", incoming_particle, "--event-id", str(event_id),
-            "--pmt-id-space", pmt_id_space,
+            "--pmt-id-space", pmt_id_space, "--count-method", count_method,
             "--min-track-pmts", str(min_track_pmts),
             "--track-merge-angle-deg", str(track_merge_angle_deg),
         ]
+        if partition_method is not None:
+            command.extend(("--partition-method", partition_method))
         if survey is not None:
             command.extend(("--survey", str(Path(survey).resolve(strict=True))))
         if prompt_window_ns is not None:

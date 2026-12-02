@@ -8,6 +8,11 @@ from wcte.counting import track_counting
 
 def charge_preservation(prediction, lower):
     """Return the weakest forward and reverse light retention for each merge."""
+    return [score for _, score in merge_assignments(prediction, lower)]
+
+
+def merge_assignments(prediction, lower):
+    """Return each proposed pair and its forward, reverse and member retention."""
     previous = prediction["fractions"][:, 1:]
     new = lower[:, 1:]
     sizes = previous.shape[1], new.shape[1]
@@ -30,7 +35,7 @@ def charge_preservation(prediction, lower):
                 for group, k in zip(groups, order, strict=True)
                 for j in group
             )
-            result.append((forward, reverse, member))
+            result.append((pair, (forward, reverse, member)))
     return result
 
 

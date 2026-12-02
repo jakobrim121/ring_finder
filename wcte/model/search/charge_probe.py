@@ -12,6 +12,14 @@ from vector_knockon import integrate as integrate_knockon
 
 def receiver_values(positions, normals, x, order, particle, *, integrate=integrate_values):
     """Use the same transport panels and integration order as source.raw."""
+    from wctering.receiver.cache import evaluate
+    def render(p,n,a):
+        return receiver_integral(p,n,a,order,particle,integrate=integrate)
+    values=evaluate(render,positions,normals,x,kind=("start_charge",particle,integrate),order=order)
+    return values.copy()
+
+
+def receiver_integral(positions, normals, x, order, particle, *, integrate):
     water = material(particle)
     x = source.bounded_path(x, water["maximum_range_mm"])
     ran = 1000.0 * x[9]

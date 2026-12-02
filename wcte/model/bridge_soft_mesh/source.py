@@ -66,9 +66,11 @@ def trajectory(x, us):
     dl[9] = 1000 * x[10]
     dl[10] = 1000 * x[9]
     pos = np.empty((len(us), 3))
-    axis = pos.copy()
-    jp = np.zeros((len(us), 3, 12))
-    jt = jp.copy()
+    axis = np.empty_like(pos)
+    jp = np.empty((len(us), 3, 12))
+    jt = np.empty_like(jp)
+    origin = 1000 * x[:3]
+    turn = math.sqrt(power)
     for i, u in enumerate(us):
         if power < 1e-6:
             C = 1 - power * u * u / 2 + power * power * u**4 / 24 - power**3 * u**6 / 720
@@ -78,19 +80,25 @@ def trajectory(x, us):
             dS = -(u**3) / 6 + power * u**5 / 60 - power * power * u**7 / 1680
             dH = -(u**4) / 24 + power * u**6 / 360 - power * power * u**8 / 13440
         else:
-            angle = math.sqrt(power) * u
+            angle = turn * u
             C = math.cos(angle)
-            S = math.sin(angle) / math.sqrt(power)
+            S = math.sin(angle) / turn
             H = (1 - C) / power
             dC = -0.5 * u * S
             dS = (u * C - S) / (2 * power)
             dH = (0.5 * u * S - H) / power
-        displacement = S * a + H * bend
-        pos[i] = 1000 * x[:3] + length * displacement
-        axis[i] = C * a + S * bend
-        jp[i] = length * (S * ja + H * jb + np.outer(dS * a + dH * bend, dpower)) + np.outer(displacement, dl)
-        jt[i] = C * ja + S * jb + np.outer(dC * a + dS * bend, dpower)
         for j in range(3):
+            displacement = S * a[j] + H * bend[j]
+            pos[i, j] = origin[j] + length * displacement
+            axis[i, j] = C * a[j] + S * bend[j]
+            d_displacement = dS * a[j] + dH * bend[j]
+            d_direction = dC * a[j] + dS * bend[j]
+            for k in range(12):
+                jp[i, j, k] = (
+                    length * (S * ja[j, k] + H * jb[j, k] + d_displacement * dpower[k])
+                    + displacement * dl[k]
+                )
+                jt[i, j, k] = C * ja[j, k] + S * jb[j, k] + d_direction * dpower[k]
             jp[i, j, j] += 1000
     return pos, axis, jp, jt
 

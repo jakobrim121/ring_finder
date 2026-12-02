@@ -43,11 +43,15 @@ void csda_batch(size_t count, size_t nodes,
              * through a scalar underflow path or evaluate a grazing cap. */
             const Vec dot = choose(active, nx*rx+ny*ry+nz*rz, fill(-1.));
             Vec accept;
+#if LANES == 8
+            vector_cap(-dot, cap, cap_count, cap_low, cap_step, &accept);
+#else
             for (size_t lane = 0; lane < LANES; ++lane) {
                 double cap_value;
-                cap_at(-dot[lane], cap, cap_count, cap_low, cap_step, &cap_value);
+                cap_at(-dot[lane], cap, cap_count, cap_low, cap_step, &cap_value, NULL);
                 accept[lane] = cap_value;
             }
+#endif
             const Vec denominator = distance*distance+10000.;
             const Vec raw = accept/denominator;
             const Vec exposure = maximum(raw, fill(1e-30));

@@ -58,6 +58,21 @@ def clearance(center, axis, length, centres=CENTRES, normals=NORMALS, radius=RAD
         dc = alpha[:, None] * unit - (1 - alpha[:, None]) * normals
         return np.maximum(radial, planar), dc, np.zeros_like(dc), -0.5 * abs(dc @ a)
     b = d @ a
+    if len(d) == 1 and length > 0.0:
+        half = 0.5 * length
+        if abs(abs(b[0]) - half) > 1e-10:
+            s = np.clip(-b, -half, half)
+            v = d + s[:, None] * a
+            dist = np.linalg.norm(v, axis=1)
+            radial = dist - radius
+            planar = cut - np.einsum("ij,ij->i", v, normals)
+            # The radial branch bounds the maximum from below everywhere.
+            # If it dominates at its own minimum, no crossing can improve it.
+            if radial[0] > planar[0] + 2e-12:
+                unit = np.divide(v, dist[:, None], out=np.zeros_like(v), where=dist[:, None] > 1e-15)
+                dc = unit - 0.0 * normals
+                endpoint = np.where(s == -half, -0.5, np.where(s == half, 0.5, 0.0))
+                return radial, dc, s[:, None] * dc, endpoint * (dc @ a)
     e = normals @ a
     h = radius + cut - np.einsum("ij,ij->i", d, normals)
     aa = np.maximum(0.0, 1 - e * e)

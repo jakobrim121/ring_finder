@@ -9,11 +9,6 @@ from source import trajectory
 from wctering.likelihood.water_boundary import CENTRES, CUT, NORMALS, RADIUS
 
 
-@njit(cache=True, inline="always")
-def dot(a, b):
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
 @njit(cache=True)
 def closest_chord(points, centres, normals, radius, cut):
     """Find the same active dome and chord as the vectorized certificate.
@@ -26,20 +21,22 @@ def closest_chord(points, centres, normals, radius, cut):
     best_chord = 0
     best_dome = 0
     for j in range(len(points) - 1):
-        centre = (points[j] + points[j + 1]) / 2
-        delta = points[j + 1] - points[j]
-        length = math.sqrt(dot(delta, delta))
+        x1, y1, z1 = points[j]
+        x2, y2, z2 = points[j + 1]
+        cx, cy, cz = (x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2
+        dx, dy, dz = x2 - x1, y2 - y1, z2 - z1
+        length = math.sqrt(dx * dx + dy * dy + dz * dz)
         if length <= 1e-14:
             return -1, -1
-        axis = delta / length
+        ax, ay, az = dx / length, dy / length, dz / length
         half = 0.5 * length
-        for i in range(len(centres)):
-            d = centre - centres[i]
-            normal = normals[i]
-            b = dot(d, axis)
-            e = dot(normal, axis)
-            d2 = dot(d, d)
-            plane = cut - dot(d, normal)
+        for i, (x, y, z) in enumerate(centres):
+            dx, dy, dz = cx - x, cy - y, cz - z
+            nx, ny, nz = normals[i]
+            b = dx * ax + dy * ay + dz * az
+            e = nx * ax + ny * ay + nz * az
+            d2 = dx * dx + dy * dy + dz * dz
+            plane = cut - (dx * nx + dy * ny + dz * nz)
             closest = min(max(-b, -half), half)
             radial_min = math.sqrt(max(0.0, d2 + closest * (2 * b + closest))) - radius
             if max(radial_min, plane - half * abs(e)) > best + 1e-10:
@@ -63,8 +60,10 @@ def closest_chord(points, centres, normals, radius, cut):
             for k, s in enumerate((-half, half, closest, first, second)):
                 if not (-half <= s <= half) or (k >= 3 and h - e * s < 0.0):
                     continue
-                v = d + s * axis
-                value = max(math.sqrt(dot(v, v)) - radius, cut - dot(v, normal))
+                vx, vy, vz = dx + s * ax, dy + s * ay, dz + s * az
+                radial = math.sqrt(vx * vx + vy * vy + vz * vz) - radius
+                planar = cut - (vx * nx + vy * ny + vz * nz)
+                value = max(radial, planar)
                 if value < best:
                     best, best_chord, best_dome = value, j, i
     return best_chord, best_dome

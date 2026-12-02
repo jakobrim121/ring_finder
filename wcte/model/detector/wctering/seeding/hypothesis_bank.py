@@ -10,7 +10,7 @@ from wctering.seeding.config import coerce_config
 from wctering.seeding.folds import fold_ids_for_hits, load_module_fold_plan
 
 
-def fit_hypothesis_bank(pmt_ids, positions, charges, times, config, event_id=None):
+def fit_hypothesis_bank(pmt_ids, positions, charges, times, config, event_id=None, *, geometry_only=False):
     from wctering.seeding.hypotheses import (
         _run_hypotheses,
         _run_three_ring_hypotheses,
@@ -60,6 +60,13 @@ def fit_hypothesis_bank(pmt_ids, positions, charges, times, config, event_id=Non
     if not full.get("valid", False):
         # Retain the established early-return feature schema. Observable
         # support is separately available in zero_ring_support_gate.
+        return _json_safe(d)
+    if geometry_only and len(np.unique(ids)) >= 2 * cfg.minimum_observable_ring_pmts:
+        # All three forced geometries are nominated at this occupancy. The
+        # module folds supply features only to the released multiplicity model.
+        d["three_ring_hypothesis_test"] = {
+            "full_event_hypotheses": _run_three_ring_hypotheses(positions, t, q, ids, cfg)
+        }
         return _json_safe(d)
     hitfold = fold_ids_for_hits(ids)
     full_score = float(full["axis_incompatibility"]["trace_normalized_incompatibility"])

@@ -90,6 +90,7 @@ def compare(competition, particle, use_smooth, visibility_probability):
     internal = matched(competition, beam[0], beam[1], ((0,),), "kink_finite_single")
     if internal is None:
         return [], 0
+    internal.update(parameters=beam[1]["parameters"],particles=(particle,),order=beam[3]["order"])
     output = [internal]
     screened = starts(competition, particle, beam[3])
     if not screened:

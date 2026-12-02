@@ -1,16 +1,15 @@
-# WCTE ring finder
+# WCTE analytic ring finder
 
-Reconstruct Cherenkov rings from one event's PMT IDs, charges, and hit times.
-The fitter returns a ring count and a shared-charge partition. The incoming
-particle hypothesis can be a pion, proton, or muon. The package uses the
-Third Retention fitter with support for run-specific active PMTs and geometry.
+Reconstruct Cherenkov rings from one event's PMT IDs, measured charge and hit
+times. The analytic fitter returns a ring count and the measured charge
+assigned to each ring and to background.
 
-## Run the example notebook
+## Run the tutorial notebook
 
 Use Python 3.11 or 3.12 on Linux or macOS.
 
 ```sh
-git clone https://github.com/jakobrim121/ring_finder.git
+git clone --branch analytic-fitter https://github.com/jakobrim121/ring_finder.git
 cd ring_finder
 python3.12 -m venv .venv
 source .venv/bin/activate
@@ -18,119 +17,103 @@ python -m pip install -e '.[notebook]'
 jupyter lab examples/WCTE_Ring_Finder_Tutorial.ipynb
 ```
 
-Run the notebook from top to bottom. The checkout includes the detector inputs,
-calibrations, event-display code, and both example events. After installing the
-Python dependencies, the notebook runs offline without a CERN login or a
-LicketyFit checkout. The first fit in each detector configuration can take
-longer while numerical kernels compile.
-[Example notebook](examples/WCTE_Ring_Finder_Tutorial.ipynb)
+Open the [tutorial notebook](examples/WCTE_Ring_Finder_Tutorial.ipynb) to see
+the fitted displays on GitHub. Run it top to bottom to reproduce them. The
+example runs offline after dependency installation. The first fit for each
+detector geometry can be slower while numerical kernels compile.
 
-| Example | Included input |
+| Example | Input |
 | --- | --- |
-| Simulation | Digitized hits from event 0 of the 300 MeV WCSim pion sample |
-| Real data | A detector-only ROOT excerpt of WCTE Run 2079, original entry 15, and its active-PMT survey |
+| Simulated 300 MeV pion | Digitized hits from WCSim event 0 |
+| Real WCTE pion | Detector-only ROOT excerpt of Run 2079 entry 15 and its active-PMT survey |
 
-The excerpt holds one entry at index 0 and preserves the original event number
-15. The notebook shows how to apply the PMT readout mask and an upstream hit
-time window, then convert the example run's calibrated charge from ADC to PE.
-Use your analysis to select the event and apply any trigger, T5, and upstream
-timing cuts.
+The ROOT excerpt contains one entry at index 0 and preserves event number
+15. The notebook applies the PMT readout mask and an upstream time window,
+then converts the run's calibrated ADC to PE. Apply your own event selection,
+trigger association and charge calibration before fitting real data.
 
-## Fit your own arrays
+## Fit your arrays
 
 ```python
 from wcte.api import fit_hits
 
-prediction, optical, reviews = fit_hits(
-    pmt_ids, charges_pe, times_ns, incoming_particle="pion"
+prediction, hypotheses, diagnostics = fit_hits(
+    pmt_ids, charges_pe, times_ns,
+    incoming_particle="pion",
+    count_method="analytic_track_evidence",
+    min_track_pmts=15,
+    track_merge_angle_deg=7,
 )
 ring_count = prediction["fractions"].shape[1] - 1
 ```
 
-Pass aligned one-dimensional arrays for a single event. Use WCTE IDs encoded
-as `100 * slot + position` with zero-based PMT positions, or set
-`pmt_id_space="wcsim"` for zero-based WCSim tube IDs. Charges are in PE and
-times are in ns. The standard fit window is `[-8, +7)` ns around the detected
-prompt peak. To use your own final gate, pass `prompt_window_ns=(low, high)`
-in the input clock. The timing likelihood uses that same interval.
+- Pass aligned one-dimensional arrays for a single event. Use PE for charge
+  and ns for time. Use WCTE IDs encoded as `100 * slot + position` with
+  zero-based positions. For zero-based WCSim tube IDs, pass
+  `pmt_id_space="wcsim"`.
+- The incoming particle hypothesis can be a pion, proton or muon.
+- The fitter selects prompt hits in `[-8, +7)` ns around the event's peak.
+  Pass `prompt_window_ns=(low, high)` to supply your own final gate in the
+  input clock. The likelihood uses that same half-open interval.
+- The analytic path compares diffuse, optical and finite-track hypotheses
+  using charge and first-pulse timing. It accounts for unhit active PMTs.
+  With repeated prompt pulses on the same PMT, it uses the charge-only
+  comparison.
+- The 15-PMT support threshold and 7° merge angle reproduce the benchmark
+  settings. Support is a sum of inferred PMT detection probabilities.
+  Adjacent supported sections of a connected track can share a ring when
+  their turn falls within the merge angle.
+- Column zero of `fractions` and `shared_charge_pe` is background. Each
+  later column is a fitted ring. Rows correspond to retained pulses, and
+  `input_indices` maps them back to the original inputs.
 
-The result's `fractions` and `shared_charge_pe` have one row per retained
-pulse and one column per component. Column zero is background. The following
-columns are fitted rings. `input_indices` indexes the three input arrays.
-The display colors each PMT by the component with the most shared PE there.
+The tutorial and commands here select the analytic fitter explicitly.
+Calls that omit `count_method` continue to use the released trained fitter.
+The analytic track-evidence method uses the analytic charge partition and
+requires no trained count or partition model.
 
-Set `WCTE_SURVEY` before a standalone fit process starts to use a different
-detector survey. A survey NPZ contains `pmt_ids`, `positions_mm`,
-`inward_normals`, `module_slots`, and `module_centers_mm`. Use one survey per
-process. The notebook uses `wcte.session.fit_event` to run simulation and a
-surveyed detector in separate processes within the same kernel environment.
-Set `WCTE_NUMBA_CACHE` to choose where compiled kernels are cached.
+For surveyed data, set `WCTE_SURVEY` before the first in-process fit. A
+survey NPZ contains `pmt_ids`, `positions_mm`, `inward_normals`,
+`module_slots` and `module_centers_mm`. Use one survey per process.
+`wcte.session.fit_event` starts a separate process and takes a `survey`
+argument, which lets the notebook fit both detector configurations.
 
-### Choose the track-counting thresholds
+## Run from the command line
 
-Both `fit_hits` and the notebook's `fit_event` accept the same options. To
-try a lower support threshold and separate smaller turns, pass:
-
-```python
-prediction, optical, reviews = fit_hits(
-    pmt_ids, charges_pe, times_ns, incoming_particle="pion",
-    min_track_pmts=25.0, track_merge_angle_deg=10.0,
-)
-```
-
-- `min_track_pmts` defaults to 30. Effective support sums the estimated
-  probabilities that the observed PMTs received a photoelectron from a
-  component. This count can be fractional. The optical, physical and timing
-  stages and the final count reviews use the same configured floor. Some
-  reviews compare a statistical lower bound with that floor or require
-  support across multiple modules. The two-cone seed fit requires 10 assigned
-  PMTs per cone at any setting.
-- `track_merge_angle_deg` defaults to 15°. Two adjacent, supported sections
-  of a connected trajectory share a ring column when the estimated turn is
-  at or below this angle. Reviews apply the same boundary to fitted turns and
-  to nearby optical cones. Spatially detached sources can qualify from their
-  separate origins.
-
-The support threshold must be positive and the merge angle can range from
-0° to 180°. These settings define ring eligibility. The final hypothesis
-still depends on the optical, timing and calibrated review evidence.
-
-## From the command line
+Install the base package with `python -m pip install -e .`, then run the
+simulation example from the repository root.
 
 ```sh
-python -m pip install -e .
 python -m wcte --input examples/data/wcsim_pion_300mev_event0.npz \
-  --incoming-particle pion --output fit-output
+  --incoming-particle pion --count-method analytic_track_evidence \
+  --min-track-pmts 15 --track-merge-angle-deg 7 --output fit-output
 ```
 
-The input NPZ has `raw_pmt_ids`, `charges`, and `times`. The command defaults
-to WCSim IDs. Use `--pmt-id-space wcte` for WCTE IDs and `--survey FILE` for a
-run-specific survey. Use `--events MANIFEST.json` for a JSON object with an
-`events` list. Each row has `file`, `event`, and `incoming_particle`.
-Paths are relative to the manifest. `--workers N` runs independent events
-in separate processes. Use `--min-track-pmts 25 --track-merge-angle-deg 10`
-to apply custom track-counting thresholds to all events in a run. Custom
-thresholds are recorded in each `comparison.json`.
+The input NPZ has `raw_pmt_ids`, `charges` and `times`. The CLI defaults
+to WCSim IDs. Use `--pmt-id-space wcte` and `--survey FILE` for surveyed
+WCTE data. For batch fits, use `--events MANIFEST.json` with an `events`
+list whose rows contain `file`, `event` and `incoming_particle`. Paths
+are relative to the manifest. `--workers N` fits events in parallel.
 
 | Output | Contents |
 | --- | --- |
-| `prediction.npz` | Retained IDs and charges, input indices, shared fractions and PE, and display labels |
-| `original_fit.json` | Optical and finite-track hypotheses entering the final reviews |
-| `comparison.json` | Review decisions, supporting evidence, and timings |
-| `runs.json` | Input IDs, ring counts, output paths, and process CPU timings |
+| `prediction.npz` | Retained PMTs, charges, input indices, fractional shares, shared PE and display labels |
+| `original_fit.json` | Selected hypothesis and its competitors |
+| `comparison.json` | Fitter options, supporting evidence and timing |
+| `runs.json` | Event IDs, ring counts, output paths and CPU timings |
 
 ## Source layout
 
-| Path | What it does |
+| Path | Purpose |
 | --- | --- |
-| `wcte/api.py` and `wcte/cli.py` | Array and command-line entry points |
-| `wcte/pipeline.py` and `wcte/engine.py` | Reconstruction stages and numerical initialization |
-| `wcte/model/search/` | Optical seeds and finite-track hypothesis comparisons |
-| `wcte/reviews/` | Particle-specific reviews and charge reassignment |
-| `wcte/model/detector/` and `wcte/data/` | Detector geometry, response tables, and calibrations |
-| `wcte/display.py` and `wcte/display_data/` | WCTE 2D event display and its projection |
-| `examples/` | Notebook and its stand-alone input files |
+| `wcte/api.py`, `wcte/cli.py`, `wcte/session.py` | Array, command-line and isolated-process entry points |
+| `wcte/fast_track_search.py`, `wcte/track_reviews.py`, `wcte/track_selection.py` | Analytic hypothesis search, evidence and ring selection |
+| `wcte/model/`, `wcte/data/`, `wcte/track_models/` | Detector geometry, optical models, transport and calibration |
+| `wcte/reviews/` | Track and light hypotheses and charge assignment |
+| `wcte/display.py`, `wcte/display_data/` | Detector projection and event displays |
+| `examples/` | Tutorial and its two example inputs |
+| `tests/` | Check the ring definition and analytic reconstruction with `python -m unittest discover -s tests -v` |
 
-The display uses the WCTE module projection and channel placement from
-LicketyFit. Third-party notices for the numerical sources are in `licenses/`.
+The detector projection uses the LicketyFit event display. Third-party
+notices are in `licenses/`.
 [LicketyFit event display](https://github.com/jakobrim121/LicketyFit_official/tree/main/event_display)

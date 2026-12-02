@@ -11,19 +11,24 @@ from source import raw, trajectory
 from conservation import margins
 
 
+ENDPOINT = np.array([1.0])
+LOCAL_COORDINATES = np.eye(9)
+VERTEX_COORDINATES = np.eye(3)
+
+
 def paths(x):
     """Map each local 12-coordinate arc into the common chain coordinates."""
     vertex = x[:3].copy()
     derivative = np.zeros((3, len(x)))
-    derivative[:, :3] = np.eye(3)
+    derivative[:, :3] = VERTEX_COORDINATES
     result = []
     for start in range(3, len(x), 9):
-        path = np.r_[vertex, x[start : start + 9]]
+        path = np.concatenate((vertex, x[start : start + 9]))
         transform = np.zeros((12, len(x)))
         transform[:3] = derivative
-        transform[3:, start : start + 9] = np.eye(9)
+        transform[3:, start : start + 9] = LOCAL_COORDINATES
         result.append((path, transform))
-        position, _, jac, _ = trajectory(path, np.array([1.0]))
+        position, _, jac, _ = trajectory(path, ENDPOINT)
         vertex = position[0] / 1000
         derivative = jac[0] @ transform / 1000
     return result
@@ -33,11 +38,11 @@ def interactions(mapped, particles):
     """Conservative H/O recoil constraints at every connected endpoint."""
     values, gradients = [], []
     for leg, ((incoming, da), (outgoing, db)) in enumerate(zip(mapped, mapped[1:])):
-        _, axis, _, axis_jac = trajectory(incoming, np.array([1.0]))
-        z = np.r_[
-            outgoing[:3], axis[0], outgoing[3:6], incoming[9:11], outgoing[9:11], incoming[11], outgoing[11]
-        ]
-        transform = np.vstack([db[:3], axis_jac[0] @ da, db[3:6], da[9:11], db[9:11], da[11], db[11]])
+        _, axis, _, axis_jac = trajectory(incoming, ENDPOINT)
+        z = np.concatenate((outgoing[:3], axis[0], outgoing[3:6], incoming[9:11],
+                            outgoing[9:11], incoming[11:12], outgoing[11:12]))
+        transform = np.concatenate((db[:3], axis_jac[0] @ da, db[3:6], da[9:11],
+                                    db[9:11], da[11:12], db[11:12]))
         surplus, jac = margins(z, particles[leg : leg + 2])
         # Isotopic targets remain alternatives, exactly as in the old model.
         best = int(np.argmax(surplus))

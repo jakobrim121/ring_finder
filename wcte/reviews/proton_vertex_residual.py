@@ -187,6 +187,8 @@ def measured_pair(trial, before):
 
 
 def have_multiring_evidence(original):
+    if original.get("eligible_counts"):
+        return any(original["eligible_counts"][2:])
     probabilities = original.get("initial_counter_scores")
     if isinstance(probabilities, dict):
         probabilities = [probabilities.get(str(i), probabilities.get(i, 0.0)) for i in range(4)]

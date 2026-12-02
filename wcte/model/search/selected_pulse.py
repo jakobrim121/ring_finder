@@ -1,5 +1,6 @@
 """Score whether a PMT produced a digit whose first time entered the gate."""
 
+from functools import partial
 import math
 
 from numba import njit
@@ -9,7 +10,31 @@ from gated_photon_time import series, wavefront
 
 
 @njit(cache=True)
-def likelihood(hit, times, low, high, centers, rates, resolution, offsets, coefficients, miss_one, miss_two):
+def fixed_wavefronts(hit, times, low, high, centers, resolution):
+    """Evaluate pulse terms for sources whose arrival times stay fixed in a fit."""
+    terms = np.empty((centers.shape[0], centers.shape[1], 4))
+    for i, index in enumerate(hit):
+        for j in range(centers.shape[1]):
+            center = centers[i, j]
+            if index >= 0:
+                a, b, derivative = wavefront(times[index] - center, resolution[i])
+                terms[i, j, 0] = a
+                terms[i, j, 1] = b
+                terms[i, j, 2] = derivative
+                terms[i, j, 3] = 0.
+            else:
+                left, a, _ = wavefront(low - center, resolution[i])
+                right, b, _ = wavefront(high - center, resolution[i])
+                terms[i, j, 0] = a
+                terms[i, j, 1] = b
+                terms[i, j, 2] = left
+                terms[i, j, 3] = right
+    return terms
+
+
+@njit(cache=True)
+def likelihood(hit, times, low, high, centers, rates, resolution, offsets, coefficients, miss_one, miss_two,
+               fixed=None):
     """Return the measured log density and derivatives for every active PMT.
 
     The fitted intensities describe integrated charge. The analysis gate
@@ -26,6 +51,7 @@ def likelihood(hit, times, low, high, centers, rates, resolution, offsets, coeff
     a, b = np.empty(k), np.empty(k)
     left_density, right_density = np.empty(k), np.empty(k)
     t_derivative = np.empty(k)
+    fixed_count = 0 if fixed is None else fixed.shape[1]
     for i in range(n):
         index = hit[i]
         # Background is uniform inside the measured analysis window.
@@ -39,12 +65,23 @@ def likelihood(hit, times, low, high, centers, rates, resolution, offsets, coeff
             rate = rates[i, j]
             total += rate
             if index >= 0:
-                a[j], b[j], t_derivative[j] = wavefront(times[index] - center, resolution[i])
+                if fixed is not None and j <= fixed_count:
+                    a[j] = fixed[i, j - 1, 0]
+                    b[j] = fixed[i, j - 1, 1]
+                    t_derivative[j] = fixed[i, j - 1, 2]
+                else:
+                    a[j], b[j], t_derivative[j] = wavefront(times[index] - center, resolution[i])
                 first += rate * a[j]
                 later += rate * b[j]
             else:
-                left_density[j], a[j], _ = wavefront(low - center, resolution[i])
-                right_density[j], b[j], _ = wavefront(high - center, resolution[i])
+                if fixed is not None and j <= fixed_count:
+                    a[j] = fixed[i, j - 1, 0]
+                    b[j] = fixed[i, j - 1, 1]
+                    left_density[j] = fixed[i, j - 1, 2]
+                    right_density[j] = fixed[i, j - 1, 3]
+                else:
+                    left_density[j], a[j], _ = wavefront(low - center, resolution[i])
+                    right_density[j], b[j], _ = wavefront(high - center, resolution[i])
                 c += rate * a[j]
                 d += rate * b[j]
         if index >= 0:
@@ -96,6 +133,14 @@ def resolution(charge):
     return np.sqrt(0.8**2 + (1.5**2 + 2.1**2 / np.maximum(charge, 0.25)) / 2.355**2)
 
 
+def score_for_centers(selection, centers):
+    """Reuse wavefronts for unchanged leading sources in a local comparison."""
+    if type(selection) is not Selection or centers.shape[1] == 0:
+        return selection.score
+    fixed = fixed_wavefronts(selection.hit, selection.time, *selection.gate, centers, selection.width)
+    return partial(selection.score, fixed=fixed)
+
+
 class Selection:
     """Reuse detector data across hypotheses with a common observed gate."""
 
@@ -113,7 +158,7 @@ class Selection:
         self.obs = model.obs
         self.model = model
 
-    def score(self, rates, times):
+    def score(self, rates, times, *, fixed=None):
         """Evaluate both recorded digits and their missing counterparts."""
         return likelihood(
             self.hit,
@@ -126,6 +171,7 @@ class Selection:
             self.obs.coefficients,
             self.obs.r,
             self.obs.p2,
+            fixed,
         )
 
     def profile(self, shapes, amplitude, times):

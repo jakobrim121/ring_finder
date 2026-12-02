@@ -6,11 +6,18 @@ from numba import njit
 import numpy as np
 
 
+# The same log multiplicities occur in every charge-conditioned time series.
+_LOG_MULTIPLICITY = np.array([0., *[math.log(n) for n in range(1, 8192)]])
+
+
 @njit(cache=True, inline="always")
 def coefficient(values, low, i, derivative, log_rate):
     n = i - low + 1
     term = values[i] + (n - derivative) * log_rate
-    return term + math.log(n) if derivative else term
+    if not derivative:
+        return term
+    log_n = _LOG_MULTIPLICITY[n] if n < len(_LOG_MULTIPLICITY) else math.log(n)
+    return term + log_n
 
 
 @njit(cache=True, inline="always")

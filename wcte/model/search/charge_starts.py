@@ -185,7 +185,7 @@ def initializations(section, particles, normalization, *, fit_geometry=lsq_linea
 def recoil_start(model, x):
     """Raise incoming ranges just enough to make the same spatial path feasible."""
     x = canonical(model, x)
-    if x is None:
+    if x is None or not np.all(np.isfinite(x)):
         return None
     for j in reversed(range(len(model.particles) - 1)):
         index = 9 + 9 * j
@@ -209,10 +209,21 @@ def recoil_start(model, x):
                 return interactions(paths(x[: model.ng]), model.particles)[0][j] - 1e-7
 
         start = x[index]
-        if surplus(start) >= 0.0:
+        initial = surplus(start)
+        if not np.isfinite(initial):
+            return None
+        if initial >= 0.0:
             continue
         high = model.bounds[index][1] * (1 - 1e-10)
-        if high <= start or surplus(high) < 0.0:
+        if high <= start:
             return None
-        surplus(brentq(surplus, start, high, xtol=1e-9))
+        upper = surplus(high)
+        if not np.isfinite(upper) or upper < 0.0:
+            return None
+        try:
+            root = brentq(surplus, start, high, xtol=1e-9)
+        except ValueError:
+            # A trial can leave the calibrated range within the bracket.
+            return None
+        surplus(root)
     return x

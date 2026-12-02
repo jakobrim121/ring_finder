@@ -23,6 +23,50 @@ class Window:
     z: float = -1348.763
     radius: float = 77.0
     reflectivity: float = 0.9
+    thickness: float = 1.2
+    flange_thickness: float = 8.0
+    flange_radius: float = 100.0
+
+
+def crosses_hardware(path, window=Window()):
+    """Check the charged track against the surveyed pipe, window and flange."""
+    axis = path[3:6] / np.linalg.norm(path[3:6])
+    bend = path[6:9] - (axis @ path[6:9]) * axis
+    turn = np.linalg.norm(bend)
+    length = 1000.0 * path[9] * path[10]
+    if 1000.0 * path[2] - length >= window.z + window.flange_thickness:
+        return False
+    segments = 16 if turn else 1
+    centers = trajectory(path, np.linspace(0., 1., segments + 1))[0]
+    # A curved arc stays within this distance of each chord. Shrink
+    # the excluded volume before checking any chord near a surface.
+    inset = length * turn / (8.0 * segments**2) + 1.e-6
+    flange_start = window.z - window.thickness - window.flange_thickness
+    obstacles = (
+        (-np.inf, flange_start, 0., window.radius),
+        (flange_start, window.z, 0., window.flange_radius),
+        (window.z, window.z + window.flange_thickness, window.radius, window.flange_radius),
+    )
+    for first, last in zip(centers[:-1], centers[1:], strict=True):
+        if first[2] > last[2]:
+            first, last = last, first
+        dz = last[2] - first[2]
+        for low, high, inner, outer in obstacles:
+            low, high = low + inset, high - inset
+            if low >= high or first[2] >= high or last[2] <= low:
+                continue
+            a, b = first[:2], last[:2]
+            if dz > 0.:
+                a = first[:2] + max(0., (low - first[2]) / dz) * (last[:2] - first[:2])
+                b = first[:2] + min(1., (high - first[2]) / dz) * (last[:2] - first[:2])
+            chord = b - a
+            length2 = chord @ chord
+            closest = a if length2 == 0. else a + np.clip(-(a @ chord) / length2, 0., 1.) * chord
+            if closest @ closest < (outer - inset)**2 and (
+                inner == 0. or max(a @ a, b @ b) > (inner + inset)**2
+            ):
+                return True
+    return False
 
 
 @njit(cache=True)

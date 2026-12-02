@@ -36,7 +36,7 @@ from exact_series import positive_exact, positive_without_source
 
 PARTICLES = ("electron", "muon", "pion", "proton")
 install(analytic_knockon)
-readout.positive = positive_exact
+readout.positive = positive_without_source
 pair_domes.certificate = certificate
 
 
@@ -74,7 +74,8 @@ def prepare(raw, event_id, *, use_water_chord):
                 )
                 return (
                     prediction,
-                    dict(fits=[], selected_fit_index=None, chord=chord_detail),
+                    dict(fits=[], selected_fit_index=None, chord=chord_detail,
+                         **({"counter": diagnostic["unified_counter"]} if raw.get("count_method") in ("analytic", "analytic_connected", "analytic_proposal", "analytic_seed", "conditioned") else {})),
                     {str(count): seed for count, seed in bank.items()},
                     hits,
                 )
@@ -243,12 +244,12 @@ def search(pred, old, bank, *, event=None):
     baseline = pred["fractions"]
     base_count = baseline.shape[1] - 1
     if base_count == 0 or "1" not in bank:
-        return (baseline, dict(reason="no reconstructable optical source", candidates=[]))
+        return (baseline, dict(selected=dict(family="unqualified_optical", count=base_count), reason="no reconstructable optical source", candidates=[]))
     if base_count == 4 and old.get("kept_released_fourth"):
         return (baseline, dict(selected=dict(family="released_fourth", count=4), candidates=[]))
     replay = frozen_shapes(pred["pmt_ids"], old, bank, baseline)
     if replay is None:
-        return (baseline, dict(reason="no reconstructable optical source", candidates=[]))
+        return (baseline, dict(selected=dict(family="unqualified_optical", count=base_count), reason="no reconstructable optical source", candidates=[]))
     shapes, saved = replay
     ids, q, bg = (pred["pmt_ids"], pred["charges"], shapes[0])
     from wctering.likelihood.geometry import active_geometry
@@ -258,7 +259,7 @@ def search(pred, old, bank, *, event=None):
         shapes, np.searchsorted(active, ids), q, np.asarray(saved["weights"]) * saved["amplitude"]
     )
     if not reference["qualified"]:
-        return (baseline, dict(reason="unqualified optical reference", candidates=[]))
+        return (baseline, dict(selected=dict(family="unqualified_optical", count=base_count), reason="unqualified optical reference", candidates=[]))
     dimension = (9 if old["fits"][old["selected_fit_index"]]["kind"] == "finite" else 8) * base_count
     if saved["geometry"].get("emission_model") == "full_water_line":
         dimension = 7
@@ -689,7 +690,7 @@ def search(pred, old, bank, *, event=None):
         from entrance_turn import fit as review_turn
 
         count_scores = (old.get("counter") or {}).get("class_scores")
-        if not count_scores or sum(count_scores[2:]) >= 0.05:
+        if (old.get("counter") or {}).get("test_available") or not count_scores or sum(count_scores[2:]) >= 0.05:
             result, reports = review_turn(
                 event,
                 prototype,
@@ -803,7 +804,6 @@ def fit_event(raw, event_id, *, use_water_chord=True, early_candidate=None):
             from charge_starts import fixed_recoil
             from geometry_cache import reuse_geometry
             from physical_pulse import clock_values
-            from track_curve import scratch_curve
             from transport_panels import cached_panels
 
             # Exact evaluation reuse is scoped to this fit. The original
@@ -817,9 +817,22 @@ def fit_event(raw, event_id, *, use_water_chord=True, early_candidate=None):
                     reuse_geometry(True),
                     clock_values(True),
                     cached_panels(True),
-                    scratch_curve(True),
                 ):
+                    check_single = raw.get("check_single", False)
+                    if check_single:
+                        from wcte.counting import SingleTrackNotVerified, track_counting
+
+                        below_floor = len(np.unique(event.pmt_ids)) < track_counting.get().min_track_pmts
+                        counter = optical.get("counter") or {}
+                        weights = counter.get("class_scores", [])
+                        if not below_floor and (
+                            early_candidate is None or counter.get("selected_class") != 1
+                            or len(weights) < 2 or weights[1] < .99
+                        ):
+                            raise SingleTrackNotVerified()
                     result = early_candidate(prediction, optical, bank, event) if early_candidate else None
+                    if result is None and check_single and not below_floor:
+                        raise SingleTrackNotVerified()
                     if result is None:
                         result = search(prediction, optical, bank, event=event)
                     fractions, diagnostics = result
@@ -827,6 +840,10 @@ def fit_event(raw, event_id, *, use_water_chord=True, early_candidate=None):
                 readout.positive = previous_kernel
         search_cpu = time.process_time() - begin
         np.testing.assert_allclose(fractions.sum(1), 1.0, atol=2e-14, rtol=0)
+        if raw.get("count_method") in ("analytic", "analytic_connected", "analytic_proposal", "analytic_seed", "conditioned"):
+            diagnostics["seed_counter"] = optical.get("counter")
+            if raw.get("optical_nomination"):
+                diagnostics["eligible_counts"] = (optical.get("counter") or {}).get("available_classes", ())
         if rejected := optical.get("ring_definition_rejected_counts"):
             diagnostics["ring_definition_rejected_optical_counts"] = rejected
         detail = dict(

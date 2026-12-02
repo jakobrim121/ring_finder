@@ -21,15 +21,17 @@ def interval_flight(event, path, mass):
     water = material(mass)
     position, axis, dp, da = trajectory(path, np.array([0.5]))
     length = 1000.0 * path[9] * path[10]
-    d_length = np.r_[np.zeros(9), 1000.0 * path[10], 1000.0 * path[9], 0.0]
-    d_range = np.eye(12)[9] * 1000.0
+    d_length = np.zeros(12)
+    d_length[9:11] = (1000.0 * path[10], 1000.0 * path[9])
+    d_range = np.zeros(12)
+    d_range[9] = 1000.0
     phases = np.array([0.0, 0.5, 1.0])
     remaining = 1000.0 * path[9] - phases * length
     energies = water["energy_at"](remaining)
     gamma = 1.0 + energies / water["mass"]
     beta_squared = 1.0 - gamma**-2
     beta = np.sqrt(np.maximum(beta_squared, 1e-8))
-    slope = water["energy_at"].derivative()(remaining) / water["mass"] / (gamma**3 * beta)
+    slope = water["energy_at"](remaining, 1) / water["mass"] / (gamma**3 * beta)
     slope[beta_squared <= 1e-8] = 0.0
     d_beta = slope[:, None] * (d_range - phases[:, None] * d_length)
     # The Cherenkov angle is allowed to approach zero for a weak tail.
@@ -37,7 +39,10 @@ def interval_flight(event, path, mass):
     cosine = np.clip(1.0 / (N_PHASE * beta[1]), 0.001, np.cos(0.08))
     opening = np.arccos(cosine)
     d_angle = cosine / (beta[1] * np.sin(opening)) * d_beta[1] if cosine < np.cos(0.08) else np.zeros(12)
-    optic = np.r_[position[0] / 1000.0, axis[0], length / 1000.0, opening, path[11]]
+    optic = np.empty(9)
+    optic[:3] = position[0] / 1000.0
+    optic[3:6] = axis[0]
+    optic[6:] = (length / 1000.0, opening, path[11])
     jac = np.vstack([dp[0] / 1000.0, da[0], d_length / 1000.0, d_angle, np.eye(12)[11]])
     arrival, d_arrival = wavefront(event.pmt_positions_mm, optic)
     # Trapezoidal speed integration. The separate final check restores

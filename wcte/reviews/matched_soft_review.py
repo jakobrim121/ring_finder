@@ -33,7 +33,8 @@ def review(captured, prediction, original, particle, diagnostics):
     )
     if (
         count not in (2, 3)
-        or confidence < (0.35 if count == 2 else 0.55)
+        or (not (original.get("eligible_counts") and original["eligible_counts"][count-1])
+            and confidence < (0.35 if count == 2 else 0.55))
         or any(diagnostics.get(k, {}).get("applied") for k in protected)
         or any(
             diagnostics.get("aperture_multiplicity", {}).get(n)

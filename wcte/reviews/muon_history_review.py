@@ -9,6 +9,8 @@ from wcte.counting import track_counting
 
 def ambiguous(prediction, detail):
     count = prediction["fractions"].shape[1] - 1
+    if allowed := detail.get("eligible_counts"):
+        return (count == 1 and any(allowed[2:])) or (count == 2 and allowed[1])
     probabilities = detail.get("initial_counter_scores")
     if isinstance(probabilities, dict):
         probabilities = [probabilities.get(str(i), probabilities.get(i, 0.0)) for i in range(4)]

@@ -10,6 +10,7 @@ trajectory hypothesis, rather than an independent daughter particle.
 import numpy as np
 
 from source import trajectory
+from wcte.counting import track_counting
 
 from .circular_domain import first_exit
 from .primary import Aperture, PrimaryChart
@@ -20,6 +21,7 @@ class ScatteredPrimaryChart(PrimaryChart):
 
     def __init__(self, model, start, aperture=Aperture()):
         super().__init__(model, start, aperture)
+        self.local_turn_limit=track_counting.get().merge_angle_rad
         complete_bend = np.asarray(start[6:9]) / start[10]
         coordinates = self.frame.T @ complete_bend
         self.initial = np.r_[self.initial[:4], coordinates, self.initial[4:]]
@@ -77,10 +79,10 @@ class ScatteredPrimaryChart(PrimaryChart):
         aperture = (radius**2 - y[:2] @ y[:2]) / radius
         da_aperture = np.zeros(len(y))
         da_aperture[:2] = -2 * y[:2] / radius
-        # A smooth one-core arc cannot hide a >15-degree turn within 1 cm.
+        # A smooth one-core arc cannot hide a resolved turn within 1 cm.
         # Total curvature over a long core is not itself a ring split.
         local_turn2 = 0.01**2 * (bend @ bend) / ran**2
-        local_margin = np.deg2rad(15.0) ** 2 - local_turn2
+        local_margin = self.local_turn_limit**2 - local_turn2
         local_gradient = -2 * 0.01**2 * (bend @ db) / ran**2
         local_gradient[6] += 2 * local_turn2
         margins = np.array([aperture, local_margin])

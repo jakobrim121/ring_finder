@@ -89,4 +89,4 @@ def bend_limits(x, particle):
 def primary(x, particle):
     water, water_jac = prism(x)
     bend, bend_jac = bend_limits(x, particle)
-    return np.r_[water, bend], np.vstack([water_jac, bend_jac])
+    return np.concatenate((water, bend)), np.concatenate((water_jac, bend_jac))

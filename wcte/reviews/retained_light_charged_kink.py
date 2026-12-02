@@ -107,6 +107,8 @@ def compare(competition, particle, optics):
 def eligible(prediction, original, particle):
     if particle != "pion" or prediction["fractions"].shape[1] != 3 or len(prediction["pmt_ids"]) < 240:
         return False
+    if original.get("eligible_counts"):
+        return bool(original["eligible_counts"][3])
     values = original.get("initial_counter_scores") or ()
     if isinstance(values, dict):
         return values.get("3", values.get(3, 0.0)) >= 0.28

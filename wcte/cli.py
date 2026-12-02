@@ -8,7 +8,10 @@ from pathlib import Path
 from time import process_time
 
 from . import engine
-from .api import PARTICLES, PMT_ID_SPACES, fit_hits
+from .api import (
+    COUNT_METHODS, PARTITION_METHODS, PARTICLES, PMT_ID_SPACES, fit_hits,
+    resolve_partition_method,
+)
 from .counting import DEFAULT_TRACK_COUNTING, TrackCounting
 
 
@@ -65,7 +68,8 @@ def read_jobs(args, parser):
     out = args.output.resolve()
     options = dict(pmt_id_space=args.pmt_id_space, prompt_window_ns=args.prompt_window_ns,
                    clock_decimals=args.clock_decimals, min_track_pmts=args.min_track_pmts,
-                   track_merge_angle_deg=args.track_merge_angle_deg)
+                   track_merge_angle_deg=args.track_merge_angle_deg, count_method=args.count_method,
+                   partition_method=args.partition_method)
     if out.exists() or args.workers < 1:
         parser.error("Use a new output directory and one or more workers")
     if args.input:
@@ -100,6 +104,9 @@ def main(argv=None):
     parser.add_argument("--event-id", type=int, default=0)
     parser.add_argument("--incoming-particle", choices=PARTICLES)
     parser.add_argument("--pmt-id-space", choices=PMT_ID_SPACES, default="wcsim")
+    parser.add_argument("--count-method", choices=COUNT_METHODS, default="trained",
+                        help="Select analytic_track_evidence for the analytic fitter. The default is trained.")
+    parser.add_argument("--partition-method", choices=PARTITION_METHODS)
     parser.add_argument("--survey", type=Path, help="Run-specific active PMTs and detector positions")
     parser.add_argument("--prompt-window-ns", type=float, nargs=2, metavar=("LOW", "HIGH"))
     parser.add_argument("--clock-decimals", type=int, help="Round median-relative times after prompt selection")
@@ -112,6 +119,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         TrackCounting(args.min_track_pmts, args.track_merge_angle_deg)
+        args.partition_method = resolve_partition_method(args.count_method, args.partition_method)
     except ValueError as error:
         parser.error(str(error))
     jobs = read_jobs(args, parser)

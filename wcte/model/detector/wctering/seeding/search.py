@@ -78,15 +78,46 @@ def seeded_event(raw, event_id):
     counter_inputs = (*inputs[:3], centered.times_ns - offset)
 
     with fresh_event_local_cache(), threadpool_limits(limits=1):
-        original = fit_hypothesis_bank(*counter_inputs, config, event_id)
+        original = fit_hypothesis_bank(*counter_inputs, config, event_id,
+                                       geometry_only=raw.get("count_method") == "optical_bank")
         cached = CachedOptimizer(optical.optical_fit)
         # The geometric bank is independent of the counter's interim answers.
         # Construct the three-family evidence once on the final timing inputs.
         # Only the last, matched bank supplies the count used by reconstruction.
         base, base_summaries = fit_bank(*inputs, original, optimizer=cached)
-        features = detector_evidence(*inputs, original)
+        method = raw.get("count_method", "trained")
+        features = detector_evidence(*inputs, original) if method in ("trained", "analytic_reviews", "physical_reviews") else None
 
         def classify(bank, summaries):
+            if method == "conditioned":
+                from wctering.seeding.count_availability import available_classes
+
+                diagnostic = without_partition(original)
+                allowed = available_classes(diagnostic)
+                highest = raw["initial_hypothesis"]
+                count = max(k for k in range(highest + 1) if allowed[k])
+                diagnostic["predicted_ring_class"] = count
+                diagnostic["final_partition_background_assignment"] = _final_partition_background_assignment(
+                    diagnostic, count
+                )
+                diagnostic["unified_counter"] = dict(
+                    model_id="conditioned_optical_start", selected_class=count,
+                    test_available=bool(raw.get("optical_nomination")) and any(allowed[2:]),
+                    available_classes=allowed.tolist(), class_scores=[float(k == count) for k in range(4)],
+                )
+                return diagnostic, summaries.get(count, {}).get("_candidates")
+            if method in ("analytic_seed", "analytic_proposal", "analytic_connected", "analytic"):
+                from wctering.seeding.analytic_count import classify as analytic_count
+
+                diagnostic, candidates = analytic_count(without_partition(original), inputs, bank, summaries)
+                if method in ("analytic", "analytic_proposal", "analytic_connected"):
+                    from wctering.seeding.beam_count import compare
+
+                    diagnostic = compare(event, raw["incoming_particle"], bank, diagnostic,
+                                         connected=method in ("analytic_connected", "analytic_proposal"))
+                    diagnostic["unified_counter"]["selected_class"] = diagnostic["predicted_ring_class"]
+                    candidates = summaries.get(diagnostic["predicted_ring_class"], {}).get("_candidates")
+                return diagnostic, candidates
             return classify_bank(
                 without_partition(original), *inputs, config, bank, summaries, detector_features=features
             )
@@ -113,6 +144,8 @@ def seeded_event(raw, event_id):
         residual, residual_summaries = supplement_bank(search, inputs, base, base_summaries)
         matched_base, matched_summary = fit_bank(*inputs, original, optimizer=guarded)
         bank, summaries = matched_bank(search, inputs, matched_base, matched_summary, residual)
+        if method == "optical_bank":
+            return event, original, bank, config
         diagnostic, candidates = classify(bank, summaries)
         count = diagnostic["predicted_ring_class"]
 
@@ -133,4 +166,6 @@ def seeded_event(raw, event_id):
         diagnostic["optical_optimizer_cache"] = dict(hits=cached.hits, misses=cached.misses)
         diagnostic["_foreground_reference"] = original_partition
         diagnostic["_foreground_inputs"] = inputs
+    if (context := raw.get("optical_context")) is not None and not context:
+        context.update(event=event, bank=bank)
     return event, diagnostic, bank, config

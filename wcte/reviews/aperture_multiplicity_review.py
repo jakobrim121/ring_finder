@@ -65,7 +65,9 @@ def review(captured, prediction, original, particle):
 
     report = dict(eligible=False, applied=False)
     count = prediction["fractions"].shape[1] - 1
-    if count not in (2, 3) or lower_count_evidence(original, count) < (0.12 if count == 2 else 0.05):
+    available = original.get("eligible_counts")
+    if count not in (2, 3) or (not (available and available[count-1]) and
+                                lower_count_evidence(original, count) < (0.12 if count == 2 else 0.05)):
         return (prediction, report)
     event, prepared, bank = (captured[k] for k in ("event", "detail", "bank"))
     if "1" not in bank or not event.timing_selection.get("prompt_window_ns"):
